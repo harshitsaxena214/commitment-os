@@ -8,29 +8,31 @@ import { randomUUID } from 'node:crypto';
 import type { Handlers } from '@forge/resolver';
 import type {
   Customer,
-  LedgerRow,
-  PromiseStatus,
+  IntegrationSettings,
   ResolverDefinitions,
   ResolverError,
   ResolverResult,
 } from '../shared/contracts';
-import { buildImpactSummary, computeArrExposure } from '../engine/impact';
 import { normaliseIssueKey } from '../jira/parse';
 import { currentUserIsJiraAdmin } from '../jira/permissions';
 import * as customersDb from '../db/customers';
 import * as eventsDb from '../db/events';
-import * as promisesDb from '../db/promises';
 import * as settingsDb from '../db/settings';
+import * as integrationDb from '../db/integrationSettings';
 import {
   NotFoundError,
   deletePromise,
-  refreshEpic,
+  reevaluateAllPromises,
   registerPromise,
   updatePromise,
 } from '../services/promises';
+import { buildLedger, getEpicImpact } from '../services/impact';
+import * as demo from '../services/demo';
 import { ValidationError, validateCustomer, validateSettings } from '../services/validation';
 
 class ForbiddenError extends Error {}
+
+const SHOW_ERROR_DETAIL = new Set(['runDemoStep', 'applyDemoMove', 'resetDemoData']);
 
 function ok<T>(data: T): ResolverResult<T> {
   return { ok: true, data };
@@ -50,6 +52,8 @@ async function guarded<T>(name: string, body: () => Promise<T>): Promise<Resolve
     if (error instanceof ForbiddenError) return fail('FORBIDDEN', error.message);
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Resolver ${name} failed:`, message);
+    // Admin-only demo actions show the Jira/Confluence error itself, so the admin can act on it.
+    if (SHOW_ERROR_DETAIL.has(name)) return fail('INTERNAL', message);
     return fail('INTERNAL', `Something went wrong in ${name}. Check the app logs.`);
   }
 }
@@ -66,90 +70,30 @@ function requireEpicKey(value: unknown): string {
   return key;
 }
 
-function emptyTotals(): Record<PromiseStatus, number> {
-  return { KEPT: 0, ON_TRACK: 0, AT_RISK: 0, BROKEN: 0 };
+function contextString(context: Record<string, unknown> | undefined, key: string): string | undefined {
+  const value = context?.[key];
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+/** A persisted query key: a short opaque token (letters, digits, - and _). Empty clears it. */
+function validQueryKey(value: unknown, label: string): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new ValidationError(`${label} must be text`);
+  const key = value.trim();
+  if (!key) return null;
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(key)) {
+    throw new ValidationError(`${label} must be the queryKey from the Query Builder (letters, digits, - and _)`);
+  }
+  return key;
 }
 
 export const handlers: Handlers<ResolverDefinitions> = {
-  getImpactForEpic: ({ payload }) =>
-    guarded('getImpactForEpic', async () => {
-      const epicKey = requireEpicKey(payload?.epicKey);
-      const { epic, promises } = await refreshEpic(epicKey, 'user');
-      if (!epic) throw new NotFoundError(`Epic ${epicKey} was not found or is not visible to you`);
-      const events = await eventsDb.listEventsForEpic(epic.key);
-      return buildImpactSummary({ epic, promises, events, contextSource: 'jira-rest' });
-    }),
+  getImpactForEpic: ({ payload, context }) =>
+    guarded('getImpactForEpic', async () =>
+      getEpicImpact(requireEpicKey(payload?.epicKey), { as: 'user', cloudId: contextString(context, 'cloudId') }),
+    ),
 
-  listLedger: ({ payload }) =>
-    guarded('listLedger', async () => {
-      const filters = payload?.filters ?? {};
-      const [stored, customers] = await Promise.all([
-        promisesDb.listAllPromises(),
-        customersDb.listCustomers(),
-      ]);
-      const customerById = new Map(customers.map((c) => [c.id, c]));
-
-      // Refresh each distinct epic once (re-evaluates its promises against live Jira data).
-      const epicKeys = [...new Set(stored.map((p) => p.epicKey))];
-      const refreshed = await Promise.all(
-        epicKeys.map(async (key) => {
-          try {
-            return [key, await refreshEpic(key, 'user')] as const;
-          } catch (error) {
-            console.warn(`listLedger: could not refresh ${key}:`, (error as Error).message);
-            return [key, null] as const;
-          }
-        }),
-      );
-      const byEpic = new Map(refreshed);
-
-      const rows: Array<LedgerRow & { customer: Customer }> = [];
-      for (const p of stored) {
-        const refreshedEpic = byEpic.get(p.epicKey) ?? null;
-        const current = refreshedEpic?.promises.find((x) => x.id === p.id) ?? p;
-        const customer = customerById.get(p.customerId);
-        if (!customer) continue;
-        const epic = refreshedEpic?.epic ?? null;
-        rows.push({
-          customer,
-          promiseId: current.id,
-          customerId: customer.id,
-          customerName: customer.name,
-          customerArrUsd: customer.arrUsd,
-          ownerLabel: customer.ownerLabel,
-          epicKey: current.epicKey,
-          epicSummary: epic?.summary ?? null,
-          epicDueDate: epic?.dueDate ?? null,
-          epicUrl: epic?.url ?? null,
-          description: current.description,
-          promisedDate: current.promisedDate,
-          status: current.status,
-          statusReason: current.statusReason,
-          customerInformedAt: current.customerInformedAt,
-          lastEvaluatedAt: current.lastEvaluatedAt,
-        });
-      }
-
-      const search = filters.search?.trim().toLowerCase();
-      const filtered = rows.filter(
-        (r) =>
-          (!filters.statuses?.length || filters.statuses.includes(r.status)) &&
-          (!filters.customerId || r.customerId === filters.customerId) &&
-          (!filters.epicKey || r.epicKey === filters.epicKey.toUpperCase()) &&
-          (!search ||
-            r.customerName.toLowerCase().includes(search) ||
-            r.epicKey.toLowerCase().includes(search) ||
-            r.description.toLowerCase().includes(search)),
-      );
-
-      const totals = emptyTotals();
-      for (const r of filtered) totals[r.status] += 1;
-      return {
-        rows: filtered.map(({ customer: _customer, ...row }) => row),
-        totals,
-        arrExposureUsd: computeArrExposure(filtered),
-      };
-    }),
+  listLedger: ({ payload }) => guarded('listLedger', () => buildLedger(payload?.filters ?? {}, { as: 'user' })),
 
   registerPromise: ({ payload }) =>
     guarded('registerPromise', async () => {
@@ -201,19 +145,57 @@ export const handlers: Handlers<ResolverDefinitions> = {
       return settingsDb.saveSettings(validateSettings(payload));
     }),
 
-  loadDemoData: () =>
-    guarded('loadDemoData', async () => {
+  getDemoState: () =>
+    guarded('getDemoState', async () => {
       await requireAdmin();
-      throw new ValidationError('The demo data loader is not built yet. It arrives with the admin page.');
+      return demo.getDemoState();
+    }),
+
+  runDemoStep: ({ payload, context }) =>
+    guarded('runDemoStep', async () => {
+      await requireAdmin();
+      if (!payload || typeof payload.step !== 'string') throw new ValidationError('step is required');
+      if (payload.projectKey !== undefined && typeof payload.projectKey !== 'string') {
+        throw new ValidationError('projectKey must be text');
+      }
+      return demo.runDemoStep(payload.step, {
+        accountId: contextString(context, 'accountId'),
+        projectKey: payload.projectKey,
+      });
+    }),
+
+  applyDemoMove: () =>
+    guarded('applyDemoMove', async () => {
+      await requireAdmin();
+      return demo.applyDemoMove();
     }),
 
   resetDemoData: () =>
     guarded('resetDemoData', async () => {
       await requireAdmin();
-      const eventsDeleted = await eventsDb.deleteAllEvents();
-      const promisesDeleted = await promisesDb.deleteAllPromises();
-      const customersDeleted = await customersDb.deleteAllCustomers();
-      return { customersDeleted, promisesDeleted, eventsDeleted };
+      return demo.resetDemoData();
+    }),
+
+  recalculateAll: () =>
+    guarded('recalculateAll', async () => {
+      await requireAdmin();
+      return reevaluateAllPromises('user');
+    }),
+
+  getIntegrationSettings: () =>
+    guarded('getIntegrationSettings', async () => {
+      await requireAdmin();
+      return integrationDb.getIntegrationSettings();
+    }),
+
+  saveIntegrationSettings: ({ payload }) =>
+    guarded('saveIntegrationSettings', async () => {
+      await requireAdmin();
+      const valid: IntegrationSettings = {
+        twgLinkedPagesQueryKey: validQueryKey(payload?.twgLinkedPagesQueryKey, 'Linked pages query key'),
+        twgOwningTeamQueryKey: validQueryKey(payload?.twgOwningTeamQueryKey, 'Owning team query key'),
+      };
+      return integrationDb.saveIntegrationSettings(valid);
     }),
 
   getEventsForEpic: ({ payload }) =>

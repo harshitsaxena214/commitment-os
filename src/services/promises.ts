@@ -26,7 +26,7 @@ import { ValidationError, validatePromisePatch, validateRegisterPromise } from '
 export { ValidationError };
 export class NotFoundError extends Error {}
 
-function newEvent(
+export function newEvent(
   promiseId: string,
   type: PromiseEvent['type'],
   createdAt: string,
@@ -309,4 +309,26 @@ export async function deletePromise(id: string): Promise<boolean> {
   await eventsDb.deleteEventsForPromise(id);
   await promisesDb.deletePromise(id);
   return true;
+}
+
+/**
+ * Mark every promise of one customer on one epic as informed, recording one CUSTOMER_INFORMED
+ * event per promise with the given note. Used by the Rovo action after the user confirms.
+ */
+export async function markCustomerInformed(
+  epicKey: string,
+  customerId: string,
+  note: string,
+  now: Date = new Date(),
+): Promise<CustomerPromise[]> {
+  const promises = (await promisesDb.listPromisesForEpic(epicKey)).filter((p) => p.customerId === customerId);
+  const nowIso = now.toISOString();
+  const updated: CustomerPromise[] = [];
+  for (const p of promises) {
+    const next: CustomerPromise = { ...p, customerInformedAt: nowIso };
+    await promisesDb.updatePromiseDetails(next);
+    await eventsDb.insertEvent(newEvent(p.id, 'CUSTOMER_INFORMED', nowIso, { note }));
+    updated.push(next);
+  }
+  return updated;
 }

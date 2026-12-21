@@ -10,6 +10,7 @@ import {
   type Customer,
   type EpicSnapshot,
   type ImpactSummary,
+  type LinkedPage,
   type PromiseEvent,
   type PromiseStatus,
   type PromiseWithCustomer,
@@ -59,6 +60,8 @@ export interface BuildImpactInput {
   events: readonly PromiseEvent[];
   contextSource: ContextSource;
   stalePages?: StalePage[];
+  owningTeam?: string | null;
+  linkedPages?: LinkedPage[];
 }
 
 export function buildImpactSummary(input: BuildImpactInput): ImpactSummary {
@@ -72,5 +75,7 @@ export function buildImpactSummary(input: BuildImpactInput): ImpactSummary {
     owners: [...new Set(affected.map((c) => c.ownerLabel))],
     contextSource: input.contextSource,
     stalePages: input.stalePages ?? [],
+    owningTeam: input.owningTeam ?? null,
+    linkedPages: input.linkedPages ?? [],
   };
 }

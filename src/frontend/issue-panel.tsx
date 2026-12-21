@@ -15,8 +15,8 @@ import ForgeReconciler, {
   useProductContext,
   xcss,
 } from '@forge/react';
-import { requestJira } from '@forge/bridge';
-import type { ImpactSummary, PromiseEvent, PromiseWithCustomer } from '../shared/contracts';
+import { requestJira, rovo } from '@forge/bridge';
+import type { ImpactSummary, LinkedPage, PromiseEvent, PromiseWithCustomer, StalePage } from '../shared/contracts';
 import { invoke } from './api';
 import { StatusLozenge } from './components/StatusLozenge';
 import { RegisterCommitmentModal } from './components/RegisterCommitmentModal';
@@ -39,6 +39,51 @@ const headerStyle = xcss({
 });
 
 type EpicCheck = 'checking' | 'epic' | 'not-epic';
+
+/** Rovo agent declared in manifest.yml (rovo:agent). */
+const AGENT_KEY = 'commitment-os-agent';
+const AGENT_NAME = 'Commitment OS';
+
+type RovoState = 'checking' | 'enabled' | 'unavailable';
+
+const SOURCE_LABEL: Record<LinkedPage['source'], string> = {
+  'teamwork-graph': 'Teamwork Graph',
+  'customer-page': 'Account page',
+  'jira-remote-link': 'Jira link',
+};
+
+const StalePages = ({ pages }: { pages: StalePage[] }) =>
+  pages.length === 0 ? null : (
+    <SectionMessage appearance="warning" title="Account pages may contain outdated commitment information">
+      <Stack space="space.100">
+        {pages.map((p) => (
+          <Stack key={p.pageUrl} space="space.0">
+            <Link href={p.pageUrl} openNewTab>
+              {`${p.customerName}: ${p.pageTitle}`}
+            </Link>
+            <Text size="small" color="color.text.subtle">{p.reason}</Text>
+          </Stack>
+        ))}
+      </Stack>
+    </SectionMessage>
+  );
+
+const LinkedPages = ({ pages }: { pages: LinkedPage[] }) =>
+  pages.length === 0 ? null : (
+    <Stack space="space.050">
+      <Heading as="h3" size="xsmall">
+        Linked pages
+      </Heading>
+      {pages.map((p) => (
+        <Inline key={p.url} space="space.100" alignBlock="center">
+          <Link href={p.url} openNewTab>
+            {p.title}
+          </Link>
+          <Text size="small" color="color.text.subtlest">{SOURCE_LABEL[p.source]}</Text>
+        </Inline>
+      ))}
+    </Stack>
+  );
 
 interface IssueContext {
   key?: string;
@@ -194,6 +239,29 @@ const IssuePanel = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [rovoState, setRovoState] = useState<RovoState>('checking');
+  const [rovoError, setRovoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    rovo
+      .isEnabled()
+      .then((enabled) => setRovoState(enabled ? 'enabled' : 'unavailable'))
+      .catch(() => setRovoState('unavailable'));
+  }, []);
+
+  const openRovo = async () => {
+    setRovoError(null);
+    try {
+      await rovo.open({
+        type: 'forge',
+        agentKey: AGENT_KEY,
+        agentName: AGENT_NAME,
+        prompt: `Draft customer updates for the commitments affected by ${epicKey}.`,
+      });
+    } catch (e) {
+      setRovoError(e instanceof Error ? e.message : 'Rovo could not be opened.');
+    }
+  };
 
   const load = useCallback(async () => {
     if (!epicKey) return;
@@ -311,12 +379,27 @@ const IssuePanel = () => {
         <Button appearance="primary" onClick={() => setModalOpen(true)}>
           Register commitment
         </Button>
-        <Button isDisabled>Draft customer updates</Button>
+        {rovoState === 'enabled' && (
+          <Button onClick={() => void openRovo()}>
+            Draft customer updates
+          </Button>
+        )}
       </Inline>
+      {rovoState === 'unavailable' && (
+        <Text size="small" color="color.text.subtle">
+          Drafting customer updates needs Rovo, which is not available on this site.
+        </Text>
+      )}
+      {rovoError && <Text size="small" color="color.text.subtle">{rovoError}</Text>}
+
+      <StalePages pages={impact.stalePages} />
+      <LinkedPages pages={impact.linkedPages} />
 
       <Timeline events={events} promises={impact.promises} />
 
-      <Text size="small" color="color.text.subtlest">{`Context: ${contextLabel}`}</Text>
+      <Text size="small" color="color.text.subtlest">
+        {`Context: ${contextLabel}${impact.owningTeam ? ` · ${impact.contextSource === 'teamwork-graph' ? 'Owning team' : 'Epic assignee'}: ${impact.owningTeam}` : ''}`}
+      </Text>
       {modal}
     </Stack>
   );

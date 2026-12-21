@@ -24,25 +24,106 @@ modules:
   rovo:agent:
     - key: commitment-os-agent
       name: Commitment OS
-      description: Explains which customer commitments are affected when an epic's date changes, using facts computed by COMMITMENT OS.
+      description: Explains which customer commitments are affected when an epic's date changes and drafts honest customer updates, using facts computed by COMMITMENT OS.
       prompt: resource:agent-prompt;agent.txt
       conversationStarters:
-        - ping
+        - Which commitments are at risk this month?
+        - Draft updates for customers affected by SSO for enterprise accounts
+        - What did we promise Larkspur Bank?
       actions:
-        - ping
+        - get-commitment-impact
+        - list-commitments
+        - register-commitment
+        - mark-customer-informed
   action:
-    - key: ping
-      name: Ping
-      function: ping-action
+    - key: get-commitment-impact
+      name: Get commitment impact
+      function: commitment-impact-fn
       actionVerb: GET
       description: |
-        Health check. Call this when the user says "ping". It returns the word "pong".
+        Facts for one Jira epic: its due date and slip, each customer commitment with its engine-computed status and reason, ARR exposure, account pages and owning team. Call before drafting any customer update.
       inputs:
-        message:
-          title: Message
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: Jira key of the epic, for example ROAD-1. Use the issue the user is viewing when they don't name one.
+    - key: list-commitments
+      name: List commitments
+      function: list-commitments-fn
+      actionVerb: GET
+      description: |
+        Lists registered customer commitments with their engine-computed status, promised date and epic. Optionally filter by customer name or by status (KEPT, ON_TRACK, AT_RISK, BROKEN).
+      inputs:
+        customerName:
+          title: Customer name
           type: string
           required: false
-          description: Optional text the user sent with the ping. Ignored.
+          description: Only commitments for this customer, for example Larkspur Bank.
+        status:
+          title: Status
+          type: string
+          required: false
+          description: Only commitments with this status. One of KEPT, ON_TRACK, AT_RISK, BROKEN.
+    - key: register-commitment
+      name: Register commitment
+      function: register-commitment-fn
+      actionVerb: CREATE
+      description: |
+        Records a new customer commitment on a Jira epic (creates the customer if new). Confirm every detail with the user before calling. The status is computed by COMMITMENT OS.
+      inputs:
+        customerName:
+          title: Customer name
+          type: string
+          required: true
+          description: Name of the customer the promise was made to.
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: Jira key of the epic that delivers the commitment, for example ROAD-1.
+        promisedDate:
+          title: Promised date
+          type: string
+          required: true
+          description: Date promised to the customer, as YYYY-MM-DD.
+        description:
+          title: Description
+          type: string
+          required: true
+          description: What was promised, in a few words, for example "SSO for all staff".
+        arrUsd:
+          title: ARR in US dollars
+          type: number
+          required: false
+          description: Annual recurring revenue of the customer in whole US dollars. Required only when the customer is new. Never estimate it.
+        ownerLabel:
+          title: Account owner
+          type: string
+          required: false
+          description: Account owner for a new customer, for example "Maya Iyer (CSM)". Optional.
+    - key: mark-customer-informed
+      name: Mark customer informed
+      function: mark-informed-fn
+      actionVerb: UPDATE
+      description: |
+        Records that a customer has been told about a change to their commitments on an epic, with a short note. Only call after the user confirms the customer was informed.
+      inputs:
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: Jira key of the epic, for example ROAD-1.
+        customerName:
+          title: Customer name
+          type: string
+          required: true
+          description: Customer that was informed.
+        note:
+          title: Note
+          type: string
+          required: true
+          description: Short note on how and when the customer was informed, for example "Email from Maya on 22 Dec".
   sql:
     - key: main
       engine: mysql
@@ -71,8 +152,14 @@ modules:
   function:
     - key: resolver
       handler: index.handler
-    - key: ping-action
-      handler: index.ping
+    - key: commitment-impact-fn
+      handler: index.getCommitmentImpact
+    - key: list-commitments-fn
+      handler: index.listCommitments
+    - key: register-commitment-fn
+      handler: index.registerCommitment
+    - key: mark-informed-fn
+      handler: index.markInformed
     - key: issue-updated-fn
       handler: index.onIssueUpdated
     - key: issue-deleted-fn
@@ -94,6 +181,20 @@ permissions:
     - read:jira-work
     - write:jira-work
     - storage:app
+    # Demo loader: create and delete the ROAD project (admin page only).
+    - manage:jira-project
+    - manage:jira-configuration
+    # Confluence account pages (optional product): demo pages and stale-page evidence.
+    - read:space:confluence
+    - write:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+    - delete:page:confluence
+    # Teamwork Graph persisted queries (owning team, linked pages).
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
 app:
   runtime:
     name: nodejs26.x

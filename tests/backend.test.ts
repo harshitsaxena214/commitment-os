@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ARR_EXPOSURE_LABEL, DEFAULT_SETTINGS, RESOLVER_NAMES } from '../src/shared/contracts';
 import { handlers } from '../src/resolvers/handlers';
-import { ping } from '../src/actions/ping';
 import {
   ValidationError,
   validateCustomer,
@@ -25,10 +24,6 @@ describe('contract', () => {
     expect(ARR_EXPOSURE_LABEL).toBe(
       'ARR exposure: revenue associated with affected commitments, not a loss forecast',
     );
-  });
-
-  it('ping action returns pong', async () => {
-    expect(await ping()).toBe('pong');
   });
 });
 

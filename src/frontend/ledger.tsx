@@ -225,6 +225,21 @@ const Ledger = () => {
         </SectionMessage>
       )}
 
+      {(data?.stalePages ?? []).length > 0 && (
+        <SectionMessage appearance="warning" title="Account pages may contain outdated commitment information">
+          <Stack space="space.100">
+            {(data?.stalePages ?? []).map((p) => (
+              <Stack key={p.pageUrl} space="space.0">
+                <Link href={p.pageUrl} openNewTab>
+                  {`${p.customerName}: ${p.pageTitle}`}
+                </Link>
+                <Text size="small" color="color.text.subtle">{p.reason}</Text>
+              </Stack>
+            ))}
+          </Stack>
+        </SectionMessage>
+      )}
+
       <DynamicTable
         label="Customer commitments"
         isLoading={loading}

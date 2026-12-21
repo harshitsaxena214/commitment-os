@@ -48,3 +48,12 @@ export async function updateCustomer(c: Customer): Promise<void> {
 export async function deleteAllCustomers(): Promise<number> {
   return execute('DELETE FROM customers');
 }
+
+/** Case-insensitive exact name match (names are short; data volumes are small). */
+export async function findCustomerByName(name: string): Promise<Customer | null> {
+  const rows = await query<CustomerRow>(
+    `SELECT ${COLUMNS} FROM customers WHERE LOWER(name) = LOWER(?) ORDER BY created_at LIMIT 1`,
+    name.trim(),
+  );
+  return rows[0] ? rowToCustomer(rows[0]) : null;
+}

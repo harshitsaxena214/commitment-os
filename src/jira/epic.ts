@@ -68,7 +68,7 @@ async function countChildren(
 let cachedSiteBaseUrl: string | null = null;
 
 /** Site base URL (e.g. https://site.atlassian.net) from GET /rest/api/3/serverInfo (no scope needed). */
-async function siteBaseUrl(as: JiraPrincipal): Promise<string | undefined> {
+export async function siteBaseUrl(as: JiraPrincipal): Promise<string | undefined> {
   if (cachedSiteBaseUrl) return cachedSiteBaseUrl;
   try {
     const response = await requestJira(as)(route`/rest/api/3/serverInfo`, {
@@ -110,4 +110,39 @@ export async function fetchEpicSnapshot(
     siteBaseUrl(as),
   ]);
   return parseEpicSnapshot(issue, children, baseUrl);
+}
+
+export interface RemoteLink {
+  title: string;
+  url: string;
+  /** e.g. "com.atlassian.confluence" for Confluence pages. */
+  applicationType: string | null;
+}
+
+/**
+ * Remote links of an issue: GET /rest/api/3/issue/{key}/remotelink (scope: read:jira-work).
+ * Never throws; returns [] when they cannot be read.
+ */
+export async function fetchRemoteLinks(issueKey: string, as: JiraPrincipal = 'user'): Promise<RemoteLink[]> {
+  const key = normaliseIssueKey(issueKey);
+  if (!key) return [];
+  try {
+    const response = await requestJira(as)(route`/rest/api/3/issue/${key}/remotelink`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) return [];
+    const body = (await response.json()) as Array<{
+      object?: { url?: string; title?: string };
+      application?: { type?: string; name?: string };
+    }>;
+    return (Array.isArray(body) ? body : [])
+      .filter((l) => typeof l.object?.url === 'string')
+      .map((l) => ({
+        title: l.object?.title ?? l.object?.url ?? '',
+        url: l.object?.url ?? '',
+        applicationType: l.application?.type ?? null,
+      }));
+  } catch {
+    return [];
+  }
 }

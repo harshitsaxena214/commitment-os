@@ -18,8 +18,9 @@ Confluence is optional.
 | --- | --- | --- |
 | `jira:issuePanel` | Customer Impact | On an epic: affected customers, ARR exposure, owners, stale pages |
 | `jira:globalPage` | Commitment Ledger | Every promise across customers and epics, filterable |
-| `jira:adminPage` | COMMITMENT OS settings | Load or reset demo data, status thresholds |
+| `jira:adminPage` | COMMITMENT OS settings | Load or reset demo data, demo move, status thresholds, Teamwork Graph keys |
 | `rovo:agent` | Commitment OS | Turns facts from our actions into words; never decides status |
+| `action` (4) | get-commitment-impact, list-commitments, register-commitment, mark-customer-informed | The agent's only source of facts |
 
 ## Development
 
@@ -84,6 +85,9 @@ forge logs -e development --since 15m
 - `src/services/`: shared workflows and validation.
 - `src/resolvers/`: resolver handlers.
 - `src/actions/`: Rovo action handlers.
+- `src/demo/`, `src/services/demo.ts`: the demo data plan and the stepwise loader and reset.
+- `src/graph/`: Teamwork Graph persisted queries ([setup](docs/TEAMWORK_GRAPH.md)).
+- `src/confluence/`: Confluence account pages.
 - `src/frontend/`: UI Kit entry points (`issue-panel.tsx`, `ledger.tsx`, `admin.tsx`).
 - `prompts/agent.txt`: the Rovo agent prompt.
 - `tests/`: vitest tests.

@@ -158,6 +158,14 @@ export interface StalePage {
 
 export type PromiseWithCustomer = CustomerPromise & { customer: Customer };
 
+/** A Confluence page connected to an epic, from Teamwork Graph or from our fallbacks. */
+export interface LinkedPage {
+  title: string;
+  url: string;
+  /** Where we found the link. */
+  source: 'teamwork-graph' | 'customer-page' | 'jira-remote-link';
+}
+
 /** Everything the Customer Impact panel and the Rovo impact action need for one epic. */
 export interface ImpactSummary {
   epic: EpicSnapshot;
@@ -172,6 +180,13 @@ export interface ImpactSummary {
   owners: string[];
   contextSource: ContextSource;
   stalePages: StalePage[];
+  /**
+   * Team that owns the epic. With contextSource 'teamwork-graph' this is the assignee's Atlassian
+   * team; with 'jira-rest' it falls back to the epic assignee's display name. Null when unknown.
+   */
+  owningTeam: string | null;
+  /** Confluence pages connected to the epic (Teamwork Graph, customer pages, Jira remote links). */
+  linkedPages: LinkedPage[];
 }
 
 /** One row of the Commitment Ledger. Flat so it maps directly onto DynamicTable cells. */
@@ -231,6 +246,8 @@ export interface ListLedgerResponse {
   totals: Record<PromiseStatus, number>;
   /** ARR exposure across the filtered rows (distinct customers). */
   arrExposureUsd: number;
+  /** Account pages of customers in the filtered rows that may contain outdated commitment information. */
+  stalePages: StalePage[];
 }
 
 /** Status is never part of a request: the engine computes it on save. */
@@ -273,17 +290,87 @@ export interface UpsertCustomerRequest {
 
 export type SaveSettingsRequest = Settings;
 
-export interface LoadDemoDataResponse {
-  customersCreated: number;
-  promisesCreated: number;
-  epicKeys: string[];
+// ---------------------------------------------------------------------------
+// Demo data (admin page). The loader runs one idempotent step per resolver call, so no single
+// call comes near the resolver time limit and the UI can tick each step as it finishes.
+// ---------------------------------------------------------------------------
+
+export const DEMO_STEPS = ['project', 'epics', 'children', 'progress', 'customers', 'promises', 'confluence'] as const;
+export type DemoStep = (typeof DEMO_STEPS)[number];
+
+export interface DemoProject {
+  key: string;
+  id: string;
+  name: string;
+  /** True when the loader created the project (reset then deletes it). */
+  createdByLoader: boolean;
+}
+
+export interface DemoState {
+  /** Day the loader started (T). Every demo date is relative to it. Null before the first run. */
+  anchorDate: IsoDate | null;
+  project: DemoProject | null;
+  /** Steps finished so far, in DEMO_STEPS order. */
+  completedSteps: DemoStep[];
+  /** Demo epic keys by demo id (E1..E6), as Jira returned them. */
+  epicKeys: Record<string, string>;
+  /** Visible notes, for example "Confluence is not connected, so account pages were skipped". */
+  notes: string[];
+  /** True when E1's due date has been moved by the demo move. */
+  demoMoveApplied: boolean;
+}
+
+export interface RunDemoStepRequest {
+  step: DemoStep;
+  /** Only for step 'project': seed into this project instead of finding or creating ROAD. */
+  projectKey?: string;
+}
+
+export interface ProjectOption {
+  key: string;
+  id: string;
+  name: string;
+}
+
+export interface RunDemoStepResponse {
+  step: DemoStep;
+  /** One line for the progress list, e.g. "Created 6 epics". */
   message: string;
+  /** Set when step 'project' could not find or create ROAD: the UI shows a project picker. */
+  needsProjectChoice?: { reason: string; projects: ProjectOption[] };
+  state: DemoState;
+}
+
+export interface ApplyDemoMoveResponse {
+  epicKey: string;
+  oldDueDate: IsoDate | null;
+  newDueDate: IsoDate;
+  affectedCount: number;
+  arrExposureUsd: number;
 }
 
 export interface ResetDemoDataResponse {
   customersDeleted: number;
   promisesDeleted: number;
   eventsDeleted: number;
+  issuesDeleted: number;
+  projectDeleted: boolean;
+  pagesDeleted: number;
+  /** Anything that could not be removed, in plain words. */
+  notes: string[];
+}
+
+export interface RecalculateAllResponse {
+  epics: number;
+  promises: number;
+  statusChanges: number;
+  failedEpics: string[];
+}
+
+/** Teamwork Graph persisted query keys, registered in the TWG Query Builder. Null = not set. */
+export interface IntegrationSettings {
+  twgLinkedPagesQueryKey: string | null;
+  twgOwningTeamQueryKey: string | null;
 }
 
 export interface GetEventsForEpicRequest {
@@ -305,8 +392,13 @@ export type ResolverDefinitions = {
   upsertCustomer: (req: UpsertCustomerRequest) => ResolverResult<Customer>;
   getSettings: () => ResolverResult<Settings>;
   saveSettings: (req: SaveSettingsRequest) => ResolverResult<Settings>;
-  loadDemoData: () => ResolverResult<LoadDemoDataResponse>;
+  getDemoState: () => ResolverResult<DemoState>;
+  runDemoStep: (req: RunDemoStepRequest) => ResolverResult<RunDemoStepResponse>;
+  applyDemoMove: () => ResolverResult<ApplyDemoMoveResponse>;
   resetDemoData: () => ResolverResult<ResetDemoDataResponse>;
+  recalculateAll: () => ResolverResult<RecalculateAllResponse>;
+  getIntegrationSettings: () => ResolverResult<IntegrationSettings>;
+  saveIntegrationSettings: (req: IntegrationSettings) => ResolverResult<IntegrationSettings>;
   getEventsForEpic: (req: GetEventsForEpicRequest) => ResolverResult<PromiseEvent[]>;
 };
 
@@ -322,8 +414,13 @@ export const RESOLVER_NAMES = [
   'upsertCustomer',
   'getSettings',
   'saveSettings',
-  'loadDemoData',
+  'getDemoState',
+  'runDemoStep',
+  'applyDemoMove',
   'resetDemoData',
+  'recalculateAll',
+  'getIntegrationSettings',
+  'saveIntegrationSettings',
   'getEventsForEpic',
 ] as const satisfies readonly ResolverName[];
 
