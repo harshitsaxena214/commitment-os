@@ -35,6 +35,16 @@ modules:
         - list-commitments
         - register-commitment
         - mark-customer-informed
+  # Same 4 actions as MCP tools: Rovo Studio custom agents and external MCP clients
+  # (https://mcp.atlassian.com/forge/<appId>, once a site admin enables it). See docs/MCP.md.
+  rovo:mcp:
+    - key: commitment-os-mcp
+      name: Commitment OS
+      tools:
+        - get-commitment-impact
+        - list-commitments
+        - register-commitment
+        - mark-customer-informed
   action:
     - key: get-commitment-impact
       name: Get commitment impact
@@ -206,3 +216,10 @@ app:
       required: true
     confluence:
       required: false
+  rovo:
+    tag: cmtos
+    description: Customer commitments linked to Jira epics, their status and ARR exposure
+    keywords:
+      - commitments
+      - customer-promises
+      - arr

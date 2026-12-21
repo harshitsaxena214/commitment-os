@@ -28,7 +28,8 @@ export async function processEpic(epicKey: string, reason: string): Promise<void
     `${LOG} ${reason}: ${epicKey} due=${epic?.dueDate ?? (epic ? 'none' : 'DELETED')}; ` +
       `${promises.length} promise(s); ` +
       (changed.length
-        ? changed.map((p) => `${p.customer.name} ${previousStatus.get(p.id)}->${p.status}`).join(', ')
+        ? `${changed.length} status change(s): ` +
+          changed.map((p) => `${previousStatus.get(p.id)}->${p.status}`).join(', ')
         : 'no status change'),
   );
 

@@ -21,7 +21,7 @@ redeployed and the installation upgraded (`forge install --upgrade`) before the 
 | `read:graph:page:confluence` | Teamwork Graph: ConfluencePage nodes that link the epic. | `src/graph/teamworkGraph.ts` |
 | `read:graph:user:atlassian` | Teamwork Graph: the epic's assignee (AtlassianUser), the hop between the work item and the team. | `src/graph/teamworkGraph.ts` |
 | `read:graph:team:atlassian` | Teamwork Graph: the assignee's AtlassianTeam. | `src/graph/teamworkGraph.ts` |
-| `storage:app` | Forge app storage APIs. Forge SQL is enabled by the `sql` module itself; this scope stays in case we keep any KVS data (for example, caches). Remove it if nothing ends up using KVS or the storage API. | Later phases |
+| `storage:app` | Forge hosted app storage. All app data lives in Forge SQL (enabled by the `sql` module); no code calls the KVS or storage API. Kept so hosted storage keeps working; a candidate for removal after the hackathon once confirmed unneeded for Forge SQL. | Forge hosted storage |
 
 `GET /rest/api/3/serverInfo` (site base URL for epic links) needs no scope.
 
@@ -36,6 +36,10 @@ Jira reads as the current user.
 A missing Teamwork Graph scope does not fail the query: it silently returns fewer nodes. If
 "Context: Teamwork Graph" shows but no team or pages appear, check these four scopes first, then
 that the installation was upgraded after they were added.
+
+The `rovo:mcp` module (`commitment-os-mcp`) exposes the same 4 actions as MCP tools and adds no
+scope: tools run as the invoking user with the scopes above. External MCP access is off until a
+site admin enables it ([docs/MCP.md](docs/MCP.md)).
 
 `forge lint` is the source of truth for scopes. If it reports a missing or unused scope, follow it
 and update this table.
