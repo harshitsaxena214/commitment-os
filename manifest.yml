@@ -1,0 +1,107 @@
+modules:
+  jira:issuePanel:
+    - key: customer-impact-panel
+      resource: issue-panel
+      resolver:
+        function: resolver
+      render: native
+      title: Customer Impact
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: commitment-ledger
+      resource: ledger
+      resolver:
+        function: resolver
+      render: native
+      title: Commitment Ledger
+  jira:adminPage:
+    - key: commitment-os-settings
+      resource: admin
+      resolver:
+        function: resolver
+      render: native
+      title: COMMITMENT OS settings
+  rovo:agent:
+    - key: commitment-os-agent
+      name: Commitment OS
+      description: Explains which customer commitments are affected when an epic's date changes, using facts computed by COMMITMENT OS.
+      prompt: resource:agent-prompt;agent.txt
+      conversationStarters:
+        - ping
+      actions:
+        - ping
+  action:
+    - key: ping
+      name: Ping
+      function: ping-action
+      actionVerb: GET
+      description: |
+        Health check. Call this when the user says "ping". It returns the word "pong".
+      inputs:
+        message:
+          title: Message
+          type: string
+          required: false
+          description: Optional text the user sent with the ping. Ignored.
+  sql:
+    - key: main
+      engine: mysql
+  trigger:
+    - key: issue-updated-trigger
+      function: issue-updated-fn
+      events:
+        - avi:jira:updated:issue
+      filter:
+        # Never receive events caused by our own comments or writes.
+        ignoreSelf: true
+        # Only due date / status / resolution / parent changes can move a promise.
+        expression: "event.changelog != null && event.changelog.items.some(item => ['duedate', 'status', 'resolution', 'IssueParentAssociation'].includes(item.field))"
+        # If the expression cannot be evaluated, deliver anyway; the handler re-checks.
+        onError: RECEIVE_AND_LOG
+    - key: issue-deleted-trigger
+      function: issue-deleted-fn
+      events:
+        - avi:jira:deleted:issue
+      filter:
+        ignoreSelf: true
+  scheduledTrigger:
+    - key: daily-reevaluation
+      function: daily-reevaluation-fn
+      interval: day
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: ping-action
+      handler: index.ping
+    - key: issue-updated-fn
+      handler: index.onIssueUpdated
+    - key: issue-deleted-fn
+      handler: index.onIssueDeleted
+    - key: daily-reevaluation-fn
+      handler: index.onDailySchedule
+      timeoutSeconds: 300
+resources:
+  - key: issue-panel
+    path: src/frontend/issue-panel.tsx
+  - key: ledger
+    path: src/frontend/ledger.tsx
+  - key: admin
+    path: src/frontend/admin.tsx
+  - key: agent-prompt
+    path: prompts
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+app:
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/c768a21d-5c7a-44a1-9be0-96d6bc93e3ea
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
