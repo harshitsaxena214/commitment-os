@@ -14,6 +14,7 @@
  *   DELETE /rest/api/3/issue/{key}                       write:jira-work
  */
 import api, { route } from '@forge/api';
+import { DEMO_PROJECT_DESCRIPTION } from '../demo/plan';
 import type { ProjectOption } from '../shared/contracts';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
@@ -52,10 +53,11 @@ export interface ProjectIssueType {
 }
 
 export interface ProjectDetails extends ProjectOption {
+  description: string;
   issueTypes: ProjectIssueType[];
 }
 
-/** The project with its issue types, or null when it does not exist or is not visible. */
+/** The project with its issue types, or null when it does not exist, is in the trash or is not visible. */
 export async function getProject(key: string): Promise<ProjectDetails | null> {
   const response = await api
     .asUser()
@@ -68,12 +70,16 @@ export async function getProject(key: string): Promise<ProjectDetails | null> {
     id: string;
     key: string;
     name: string;
+    description?: string;
+    deleted?: boolean;
     issueTypes?: Array<{ id: string; name: string; hierarchyLevel?: number; subtask?: boolean }>;
   };
+  if (body.deleted) return null;
   return {
     id: String(body.id),
     key: body.key,
     name: body.name,
+    description: body.description ?? '',
     issueTypes: (body.issueTypes ?? []).map((t) => ({
       id: String(t.id),
       name: t.name,
@@ -109,7 +115,7 @@ export async function createSoftwareProject(key: string, name: string, leadAccou
       projectTemplateKey: COMPANY_MANAGED_KANBAN,
       leadAccountId,
       assigneeType: 'UNASSIGNED',
-      description: 'Demo roadmap created by COMMITMENT OS',
+      description: DEMO_PROJECT_DESCRIPTION,
     }),
   });
   if (!response.ok) return fail(`Creating project ${key}`, response);

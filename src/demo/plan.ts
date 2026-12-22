@@ -16,6 +16,19 @@ import type { IsoDate, PromiseStatus } from '../shared/contracts';
 
 export const DEMO_PROJECT_KEY = 'ROAD';
 export const DEMO_PROJECT_NAME = 'Roadmap';
+/** Also how reset recognises a project made by an earlier install of this app. */
+export const DEMO_PROJECT_DESCRIPTION = 'Demo roadmap created by COMMITMENT OS';
+/**
+ * Keys and names to try in order. Jira keeps the key of a project in its trash reserved, so
+ * loading again after a reset needs the next one.
+ */
+export const DEMO_PROJECT_CANDIDATES: ReadonlyArray<{ key: string; name: string }> = [
+  { key: DEMO_PROJECT_KEY, name: DEMO_PROJECT_NAME },
+  ...Array.from({ length: 8 }, (_, i) => ({
+    key: `${DEMO_PROJECT_KEY}${i + 2}`,
+    name: `${DEMO_PROJECT_NAME} ${i + 2}`,
+  })),
+];
 export const DEMO_SPACE_KEY = 'ACCT';
 export const DEMO_SPACE_NAME = 'Accounts';
 

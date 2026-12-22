@@ -26,8 +26,9 @@ import {
   DEMO_CUSTOMERS,
   DEMO_EPICS,
   DEMO_MOVE,
+  DEMO_PROJECT_CANDIDATES,
+  DEMO_PROJECT_DESCRIPTION,
   DEMO_PROJECT_KEY,
-  DEMO_PROJECT_NAME,
   DEMO_PROMISES,
   DEMO_SPACE_KEY,
   DEMO_SPACE_NAME,
@@ -135,6 +136,24 @@ async function markDone(step: DemoStep, note?: string): Promise<void> {
 // Steps
 // ---------------------------------------------------------------------------
 
+/**
+ * Create the demo project under the first free key. A 400 means the key or name is taken (for
+ * example by a project in the Jira trash), so the next one is tried; anything else is final.
+ */
+async function createDemoProject(accountId: string): Promise<string> {
+  let firstError: unknown;
+  for (const { key, name } of DEMO_PROJECT_CANDIDATES) {
+    try {
+      await jira.createSoftwareProject(key, name, accountId);
+      return key;
+    } catch (error) {
+      firstError ??= error;
+      if (!(error instanceof jira.JiraRequestError && error.status === 400)) throw error;
+    }
+  }
+  throw firstError;
+}
+
 async function stepProject(records: Records, accountId: string | undefined, chosenKey: string | undefined, now: Date) {
   let message: string;
   if (chosenKey !== undefined) {
@@ -155,21 +174,22 @@ async function stepProject(records: Records, accountId: string | undefined, chos
       message = `Using the existing project ${existing.key} (${existing.name})`;
     } else {
       let reason: string | null = null;
+      let createdKey: string | null = null;
       if (!accountId) {
         reason = 'Your account id was not available, so the project could not be created.';
       } else {
         try {
-          await jira.createSoftwareProject(DEMO_PROJECT_KEY, DEMO_PROJECT_NAME, accountId);
+          createdKey = await createDemoProject(accountId);
         } catch (error) {
-          reason = `Jira did not create the ${DEMO_PROJECT_KEY} project: ${(error as Error).message}`;
+          reason = `Jira did not create the demo project: ${(error as Error).message}`;
         }
       }
-      const created = reason ? null : await jira.getProject(DEMO_PROJECT_KEY);
+      const created = createdKey ? await jira.getProject(createdKey) : null;
       if (!created) {
         return {
           message: 'Choose a project for the demo data',
           needsProjectChoice: {
-            reason: reason ?? `Project ${DEMO_PROJECT_KEY} was created but could not be read back.`,
+            reason: reason ?? `Project ${createdKey} was created but could not be read back.`,
             projects: await jira.listSoftwareProjects(),
           },
         };
@@ -475,6 +495,16 @@ export async function applyDemoMove(now: Date = new Date()): Promise<ApplyDemoMo
 // Reset
 // ---------------------------------------------------------------------------
 
+/**
+ * True when the loader made this project: in this install (recorded as "created"), or in an
+ * earlier install whose records are gone, recognised by the description the loader writes.
+ */
+async function isLoaderProject(key: string, id: string | undefined, origin: string | undefined): Promise<boolean> {
+  if (origin === 'created') return true;
+  const project = await jira.getProject(key);
+  return project !== null && project.id === id && project.description.trim() === DEMO_PROJECT_DESCRIPTION;
+}
+
 export async function resetDemoData(): Promise<ResetDemoDataResponse> {
   const records = await demoDb.readDemoRecords();
   const notes: string[] = [];
@@ -496,7 +526,7 @@ export async function resetDemoData(): Promise<ResetDemoDataResponse> {
   }
 
   // 2. Jira: delete the project if the loader created it, otherwise each recorded issue.
-  const [projectKey, , projectOrigin] = demoDb.splitRecord(records.get(K.project));
+  const [projectKey, projectId, projectOrigin] = demoDb.splitRecord(records.get(K.project));
   const childKeys: string[] = [];
   const epicKeys: string[] = [];
   for (const [key, value] of records) {
@@ -507,26 +537,37 @@ export async function resetDemoData(): Promise<ResetDemoDataResponse> {
   }
   let issuesDeleted = 0;
   let projectDeleted = false;
-  if (projectKey && projectOrigin === 'created') {
+  if (projectKey) {
     try {
-      await jira.deleteProject(projectKey);
-      projectDeleted = true;
-      issuesDeleted = childKeys.length + epicKeys.length;
+      if (await isLoaderProject(projectKey, projectId, projectOrigin)) {
+        await jira.deleteProject(projectKey);
+        projectDeleted = true;
+        issuesDeleted = childKeys.length + epicKeys.length;
+      }
     } catch (error) {
       notes.push(`${(error as Error).message}. Deleting its demo issues one by one instead.`);
     }
   }
   if (!projectDeleted) {
+    const failed: string[] = [];
+    let firstFailure = '';
     for (const keys of [childKeys, epicKeys]) {
       const results = await Promise.all(
         keys.map((k) =>
           jira.deleteIssue(k).catch((error: unknown) => {
-            notes.push((error as Error).message);
+            failed.push(k);
+            firstFailure ||= (error as Error).message;
             return false;
           }),
         ),
       );
       issuesDeleted += results.filter(Boolean).length;
+    }
+    // One note, not one per issue: the usual cause is a missing "Delete work items" permission.
+    if (failed.length > 0) {
+      notes.push(
+        `${failed.length} demo work items are still in ${projectKey ?? 'Jira'}; delete them there. First error: ${firstFailure}`,
+      );
     }
   }
 

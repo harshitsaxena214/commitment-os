@@ -168,7 +168,7 @@ const DemoSection = () => {
       if (result.ok) {
         const r = result.data;
         setResetNotes([
-          `Removed ${plural(r.customersDeleted, 'customer')}, ${plural(r.promisesDeleted, 'commitment')}, ${plural(r.eventsDeleted, 'history event')}, ${plural(r.issuesDeleted, 'Jira work item')} and ${plural(r.pagesDeleted, 'Confluence page')}${r.projectDeleted ? ', and moved the ROAD project to the trash' : ''}.`,
+          `Removed ${plural(r.customersDeleted, 'customer')}, ${plural(r.promisesDeleted, 'commitment')}, ${plural(r.eventsDeleted, 'history event')}, ${plural(r.issuesDeleted, 'Jira work item')} and ${plural(r.pagesDeleted, 'Confluence page')}${r.projectDeleted ? ', and moved the demo project to the Jira trash' : ''}.`,
           ...r.notes,
         ]);
         setSteps(null);
@@ -324,8 +324,8 @@ const DemoSection = () => {
               <Stack space="space.100">
                 <Text>
                   This removes every customer, commitment and history event in COMMITMENT OS, plus the Jira work items
-                  and Confluence pages the loader created. If the loader created the ROAD project, it goes to the Jira
-                  trash.
+                  and Confluence pages the loader created. If the loader created the demo project, the whole project
+                  goes to the Jira trash, including anything you added to it.
                 </Text>
                 <Text>Commitments you registered yourself are removed too.</Text>
               </Stack>

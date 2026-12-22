@@ -50,6 +50,9 @@ ARR exposure always means revenue associated with affected commitments, not a lo
 commitments, history, the demo work items and pages; the ROAD project goes to the Jira trash if
 the loader created it). It asks for confirmation first.
 
+You can load again straight away. Jira reserves the key of a project in its trash, so the next
+demo project may be **ROAD2** (then ROAD3, and so on) with work items ROAD2-1 onwards.
+
 ## Optional: MCP and Teamwork Graph
 
 - MCP tools for external AI clients: [docs/MCP.md](docs/MCP.md). A site admin must enable
